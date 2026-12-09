@@ -1,0 +1,17 @@
+# Python
+venv/
+.venv/
+__pycache__/
+*.pyc
+
+# Згенеровані дані (Data Lake) — відтворюються скриптом data_generator.py
+data_lake/
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Секрети
+.env

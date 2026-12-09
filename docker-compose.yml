@@ -1,0 +1,17 @@
+# Локальне аналітичне сховище (DWH) для проєкту "Квитковий оператор"
+services:
+  dwh_postgres:
+    image: postgres:15
+    container_name: ticketing_dwh
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: adminpassword
+      POSTGRES_DB: ticketing_dwh
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+volumes:
+  pgdata:
