@@ -1,24 +1,24 @@
 # Modern Data Stack: Квитковий оператор (Ticketing DWH)
 
-Проєкт з дисципліни «Технології сховищ даних».
+Навчальний проєкт з дисципліни «Технології сховищ даних».
 **Варіант 17 — Квитковий оператор.**
 
-Лабораторна робота №1 — **Побудова шару Data Lake та Ingestion (E & L)**: генерація імітаційних
-транзакційних даних (OLTP), збереження їх у Data Lake (Parquet) та завантаження «як є» у сирий
-шар `raw` аналітичного сховища PostgreSQL, розгорнутого в Docker.
+| ЛР | Етап | Що зроблено |
+|----|------|-------------|
+| №1 | Extract & Load | Генерація OLTP-даних (Faker) → Data Lake (Parquet) → схема `raw` у PostgreSQL (Docker) |
+| №2 | Transform (dbt) | Очищення у staging-шарі та схема «Зірка» (вимірів і фактів) у схемі `analytics` |
 
 ## Архітектура
 
 ```
-┌──────────────────────┐     ┌──────────────────────┐     ┌───────────────────────────────┐
-│  data_generator.py   │     │      Data Lake       │     │  DWH: PostgreSQL 15 (Docker)  │
-│  Python + Faker      │ ──► │  data_lake/*.parquet │ ──► │  схема raw (дані as is)       │
-│  (імітація OLTP, E)  │     │  (сирі файли)        │     │  load_to_dwh.py (L)           │
-└──────────────────────┘     └──────────────────────┘     └───────────────────────────────┘
+┌────────────────────┐   ┌────────────────────┐   ┌──────────────── DWH: PostgreSQL 15 (Docker) ────────────────┐
+│ data_generator.py  │   │     Data Lake      │   │  raw (as is)  ──dbt──►  staging (views)  ──dbt──►  marts   │
+│ Python + Faker (E) │──►│ data_lake/*.parquet│──►│  load_to_dwh.py (L)     очищення          «Зірка» (tables)  │
+└────────────────────┘   └────────────────────┘   └──────────────────────────────────────────────────────────────┘
 ```
 
-Підхід **ELT**: дані спочатку видобуваються (E) і завантажуються (L) без змін,
-а трансформація (T) виконуватиметься всередині сховища на наступних етапах (dbt, ЛР №2).
+Підхід **ELT**: дані спочатку видобуваються (E) і завантажуються (L) без змін у схему `raw`,
+а трансформація (T) виконується всередині сховища за допомогою **dbt** (схема `analytics`).
 
 ## Модель даних (схема `raw`)
 
@@ -37,6 +37,42 @@
 - 20 % `reviews.comment` = NULL;
 - ~15 % `refunds.reason` = NULL.
 
+## dbt-проєкт `ticketing_dbt` (ЛР №2)
+
+```
+ticketing_dbt/
+├── dbt_project.yml            # налаштування: staging → view, marts → table
+├── profiles.example.yml       # шаблон підключення (скопіювати як profiles.yml)
+└── models/
+    ├── staging/               # легке очищення «сирих» даних
+    │   ├── src_ticketing.yml  # опис джерел (схема raw)
+    │   ├── stg_fans.sql       # дедуплікація (ROW_NUMBER), NULL email → unknown@example.com
+    │   ├── stg_venues.sql
+    │   ├── stg_events.sql     # ціна не менша за 0
+    │   ├── stg_ticket_sales.sql
+    │   ├── stg_refunds.sql    # NULL причина → «Не вказано»
+    │   └── stg_reviews.sql    # рейтинг 1–5, ознака has_comment
+    └── marts/                 # схема «Зірка» за Кімболом
+        ├── dim_fans.sql
+        ├── dim_venues.sql
+        ├── dim_events.sql     # + назва та місто локації
+        ├── fct_ticket_sales.sql   # total_amount = quantity * unit_price
+        ├── fct_refunds.sql        # + days_to_refund
+        └── fct_reviews.sql
+```
+
+**Схема «Зірка»:** у центрі — факти `fct_ticket_sales`, `fct_refunds`, `fct_reviews`;
+навколо — виміри `dim_fans`, `dim_events`, `dim_venues`.
+
+Запуск трансформацій:
+
+```bash
+cd ticketing_dbt
+copy profiles.example.yml profiles.yml     # Windows (macOS/Linux: cp)
+dbt debug --profiles-dir .
+dbt run   --profiles-dir .
+```
+
 ## Структура репозиторію
 
 ```
@@ -44,7 +80,9 @@
 ├── data_generator.py     # E: генерація 6 таблиць → data_lake/*.parquet
 ├── load_to_dwh.py        # L: data_lake → PostgreSQL, схема raw (Full Load)
 ├── docker-compose.yml    # локальне DWH (PostgreSQL 15)
+├── ticketing_dbt/        # T: dbt-моделі (staging + marts)
 ├── sql/check_raw.sql     # перевірочні запити до raw-шару
+├── sql/check_analytics.sql  # перевірочні запити до analytics-шару
 ├── requirements.txt      # залежності Python
 └── .gitignore
 ```
@@ -55,7 +93,7 @@
 
 ```bash
 # 1. Клонувати репозиторій
-git clone https://github.com/rozunukartem-boop/modern-data-stack-ticketing.git
+git https://github.com/rozunukartem-boop/modern-data-stack-ticketing
 cd modern-data-stack-ticketing
 
 # 2. Віртуальне середовище та залежності
@@ -71,7 +109,13 @@ docker compose up -d
 python data_generator.py
 python load_to_dwh.py
 
-# 5. Перевірити результат
+# 5. Трансформації dbt
+cd ticketing_dbt
+copy profiles.example.yml profiles.yml
+dbt run --profiles-dir .
+cd ..
+
+# 6. Перевірити результат
 # PowerShell:
 Get-Content sql/check_raw.sql | docker exec -i ticketing_dwh psql -U admin -d ticketing_dwh
 # bash / cmd:
@@ -81,9 +125,10 @@ Get-Content sql/check_raw.sql | docker exec -i ticketing_dwh psql -U admin -d ti
 Параметри підключення: `localhost:5432`, БД `ticketing_dwh`, користувач `admin`, пароль `adminpassword`
 (лише для локального навчального середовища). Рядок підключення можна перевизначити змінною `DWH_URL`.
 
-Завантаження ідемпотентне: `to_sql(..., if_exists="replace")` повністю перезаписує таблиці,
-тому скрипт можна запускати повторно без дублювання даних.
+Завантаження ідемпотентне (Full Load): нова таблиця створюється, наявна очищується `TRUNCATE`
+і заповнюється заново, тому скрипт можна запускати повторно без дублювання даних
+(і без конфлікту з view dbt, які посилаються на raw-таблиці).
 
 ## Стек
 
-Python · pandas · Faker · SQLAlchemy · psycopg2 · PyArrow (Parquet) · PostgreSQL 15 · Docker Compose
+Python · pandas · Faker · SQLAlchemy · psycopg2 · PyArrow (Parquet) · PostgreSQL 15 · Docker Compose · dbt Core

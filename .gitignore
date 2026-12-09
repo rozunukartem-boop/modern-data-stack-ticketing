@@ -15,3 +15,10 @@ Thumbs.db
 
 # Секрети
 .env
+
+# dbt (ЛР №2)
+ticketing_dbt/target/
+ticketing_dbt/dbt_packages/
+ticketing_dbt/logs/
+ticketing_dbt/profiles.yml
+logs/

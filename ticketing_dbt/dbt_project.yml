@@ -1,0 +1,26 @@
+# dbt-проєкт: трансформації для квиткового оператора (варіант 17)
+name: 'ticketing_dbt'
+version: '1.0.0'
+
+# Назва профілю підключення з profiles.yml
+profile: 'ticketing_dbt'
+
+model-paths: ["models"]
+analysis-paths: ["analyses"]
+test-paths: ["tests"]
+seed-paths: ["seeds"]
+macro-paths: ["macros"]
+snapshot-paths: ["snapshots"]
+
+clean-targets:
+  - "target"
+  - "dbt_packages"
+
+models:
+  ticketing_dbt:
+    # Staging — легке очищення, зберігаємо як представлення (views)
+    staging:
+      +materialized: view
+    # Marts — фінальні вітрини (схема «Зірка»), зберігаємо як таблиці
+    marts:
+      +materialized: table

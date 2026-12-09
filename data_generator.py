@@ -16,7 +16,7 @@ data_generator.py — Extract (E)
 
 import os
 import random
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pandas as pd
 from faker import Faker
@@ -25,7 +25,8 @@ from faker import Faker
 # Налаштування
 # ------------------------------------------------------------------
 SEED = 42
-DATA_LAKE_DIR = "data_lake"
+DATA_LAKE_DIR = os.getenv("DATA_LAKE_DIR", "data_lake")
+NOW = datetime.now()   # момент генерації: продажі та повернення не можуть бути в майбутньому
 
 N_VENUES = 25
 N_EVENTS = 120
@@ -136,6 +137,9 @@ def generate_ticket_sales(fans_df, events_df, num=N_SALES):
         # Квиток купують до дати події (від 0 до 120 днів раніше)
         sale_date = ev["event_date"] - timedelta(days=random.randint(0, 120),
                                                  minutes=random.randint(0, 1440))
+        if sale_date > NOW:
+            # Подія ще попереду -> квиток куплено раніше, ніж "зараз" (передпродаж)
+            sale_date = NOW - (sale_date - NOW)
         sales.append({
             "sale_id": i,
             "fan_id": random.choice(fan_ids),               # FK
@@ -159,13 +163,16 @@ def generate_refunds(sales_df):
     refunds = []
     for i, row in enumerate(refunded.itertuples(index=False), start=1):
         share = random.choice([1.0, 1.0, 0.9, 0.8, 0.5])       # повне або часткове
+        refund_date = row.sale_date + timedelta(days=random.randint(1, 30))
+        if refund_date > NOW:
+            refund_date = row.sale_date + (NOW - row.sale_date) / 2
         refunds.append({
             "refund_id": i,
             "sale_id": row.sale_id,                           # FK
             "fan_id": row.fan_id,                             # FK
             "event_id": row.event_id,                         # FK
             "refund_amount": round(row.total_amount * share, 2),
-            "refund_date": row.sale_date + timedelta(days=random.randint(1, 30)),
+            "refund_date": refund_date,
             "reason": random.choice(reasons) if random.random() > 0.15 else None,  # ~15% NULL
         })
     return pd.DataFrame(refunds)
@@ -198,6 +205,13 @@ def generate_reviews(fans_df, events_df, num=N_REVIEWS):
 
 def generate_all():
     """Генерує всі таблиці й повертає словник {назва_таблиці: DataFrame}."""
+    global NOW
+    # Скидаємо генератори на початку кожного запуску — результат завжди однаковий,
+    # навіть якщо функцію викликають повторно в тому самому процесі (напр. retry в Airflow)
+    Faker.seed(SEED)
+    random.seed(SEED)
+    NOW = datetime.now()
+
     print("Починаємо генерацію даних (варіант 17 — квитковий оператор)...")
     df_venues = generate_venues()
     df_events = generate_events(df_venues)

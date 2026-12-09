@@ -1,0 +1,15 @@
+# Шаблон підключення dbt до локального DWH.
+# Скопіюйте цей файл як profiles.yml (він у .gitignore — паролі не потрапляють у Git).
+ticketing_dbt:
+  target: dev
+  outputs:
+    dev:
+      type: postgres
+      host: localhost
+      user: admin
+      password: adminpassword
+      port: 5432
+      dbname: ticketing_dwh
+      schema: analytics   # схема, куди dbt записує готові моделі
+      threads: 4
+      keepalives_idle: 0

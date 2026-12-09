@@ -1,0 +1,13 @@
+version: 2
+
+# Джерела — «сирі» таблиці, завантажені в схему raw у ЛР №1
+sources:
+  - name: raw_ticketing
+    schema: raw
+    tables:
+      - name: venues
+      - name: events
+      - name: fans
+      - name: ticket_sales
+      - name: refunds
+      - name: reviews
