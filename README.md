@@ -1,97 +1,138 @@
 # Modern Data Stack: Квитковий оператор (Ticketing DWH)
 
-Навчальний проєкт з дисципліни «Технології сховищ даних».
-**Варіант 17 — Квитковий оператор.**
+End-to-end проєкт аналітичного сховища даних для квиткового оператора (концерти, матчі, вистави):
+від генерації транзакційних даних до BI-дашборду та карти походження даних.
 
-| ЛР | Етап | Що зроблено |
-|----|------|-------------|
-| №1 | Extract & Load | Генерація OLTP-даних (Faker) → Data Lake (Parquet) → схема `raw` у PostgreSQL (Docker) |
-| №2 | Transform (dbt) | Очищення у staging-шарі та схема «Зірка» (вимірів і фактів) у схемі `analytics` |
-| №3 | Orchestration | DAG Apache Airflow: raw → `dbt run` → `dbt test` (Data Quality Gate), щоденний запуск |
+> Навчальний проєкт з дисципліни «Технології сховищ даних».
+> Варіант 17 — Квитковий оператор.
+
+## Що вміє проєкт
+
+- **Extract & Load** — Python-генератор імітує OLTP-систему продажу квитків, зберігає дані в Data Lake (Parquet) і завантажує їх «як є» у PostgreSQL.
+- **Transform** — dbt очищує дані (дублікати, NULL, некоректні ціни) і будує схему «Зірка» за Кімболом.
+- **Orchestration** — Apache Airflow щодня запускає весь конвеєр і зупиняє його, якщо падають тести якості (Data Quality Gate).
+- **BI** — Metabase підключений до вітрин і показує динаміку продажів та найактивніших фанатів.
+- **Data Governance** — документація dbt генерується з коду, граф Data Lineage показує шлях кожної таблиці від джерела до вітрини.
+
+| ЛР | Етап | Інструменти | Результат |
+|----|------|-------------|-----------|
+| №1 | Extract & Load | Python, Faker, pandas, Docker, PostgreSQL | Data Lake (Parquet) → схема `raw` |
+| №2 | Transform | dbt Core, SQL, Jinja | staging (views) → marts «Зірка» (tables) у схемі `analytics` |
+| №3 | Orchestration | Apache Airflow | DAG `raw → dbt run → dbt test`, щоденний розклад |
+| №4 | BI & Governance | Metabase, dbt docs | Дашборд, документація, Data Lineage |
 
 ## Архітектура
 
 ```
-┌────────────────────┐   ┌────────────────────┐   ┌──────────────── DWH: PostgreSQL 15 (Docker) ────────────────┐
-│ data_generator.py  │   │     Data Lake      │   │  raw (as is)  ──dbt──►  staging (views)  ──dbt──►  marts   │
-│ Python + Faker (E) │──►│ data_lake/*.parquet│──►│  load_to_dwh.py (L)     очищення          «Зірка» (tables)  │
-└────────────────────┘   └────────────────────┘   └──────────────────────────────────────────────────────────────┘
+┌───────────────────┐   ┌───────────────────┐   ┌──────────── DWH: PostgreSQL 15 (Docker) ────────────┐   ┌───────────┐
+│ data_generator.py │   │     Data Lake     │   │ raw (as is) ─dbt─► staging (views) ─dbt─► marts      │   │ Metabase  │
+│ Python + Faker    │──►│ data_lake/*.parquet──►│ load_to_dwh.py     очищення          «Зірка» (tables)│──►│ дашборди  │
+└───────────────────┘   └───────────────────┘   └──────────────────────────────────────────────────────┘   └───────────┘
+                     ▲─────────────── Apache Airflow: extract_and_load >> dbt_run >> dbt_test (@daily) ───────────────▲
 ```
 
-Підхід **ELT**: дані спочатку видобуваються (E) і завантажуються (L) без змін у схему `raw`,
-а трансформація (T) виконується всередині сховища за допомогою **dbt** (схема `analytics`).
+## Модель даних
 
-## Модель даних (схема `raw`)
+**Сирий шар `raw`** — 6 таблиць з навмисними проблемами якості:
+`venues` (25), `events` (120), `fans` (1050, з них 50 дублікатів і ~10 % без email),
+`ticket_sales` (5000), `refunds` (392, ~15 % без причини), `reviews` (1500, 20 % без коментаря).
 
-| Таблиця        | Тип    | Опис                          | Ключові поля                                            |
-|----------------|--------|-------------------------------|---------------------------------------------------------|
-| `venues`       | Вимір  | Локації / стадіони            | `venue_id`, `venue_type`, `city`, `capacity`            |
-| `events`       | Вимір  | Події                         | `event_id`, `venue_id` → venues, `category`, `event_date`, `base_price` |
-| `fans`         | Вимір  | Користувачі                   | `fan_id`, `full_name`, `email`, `city`                  |
-| `ticket_sales` | Факт   | Продажі квитків               | `sale_id`, `fan_id`, `event_id`, `quantity`, `total_amount`, `status` |
-| `refunds`      | Факт   | Повернення квитків            | `refund_id`, `sale_id` → ticket_sales, `refund_amount`, `reason` |
-| `reviews`      | Факт   | Відгуки про події             | `review_id`, `event_id`, `fan_id`, `rating` (1–5), `comment` |
-
-Навмисні проблеми якості даних (для очищення в ЛР №2):
-- ~10 % `fans.email` = NULL;
-- ~5 % дублікатів рядків у `fans`;
-- 20 % `reviews.comment` = NULL;
-- ~15 % `refunds.reason` = NULL.
-
-## dbt-проєкт `ticketing_dbt` (ЛР №2)
+**Схема «Зірка» `analytics`:**
 
 ```
-ticketing_dbt/
-├── dbt_project.yml            # налаштування: staging → view, marts → table
-├── profiles.example.yml       # шаблон підключення (скопіювати як profiles.yml)
-└── models/
-    ├── staging/               # легке очищення «сирих» даних
-    │   ├── src_ticketing.yml  # опис джерел (схема raw)
-    │   ├── stg_fans.sql       # дедуплікація (ROW_NUMBER), NULL email → unknown@example.com
-    │   ├── stg_venues.sql
-    │   ├── stg_events.sql     # ціна не менша за 0
-    │   ├── stg_ticket_sales.sql
-    │   ├── stg_refunds.sql    # NULL причина → «Не вказано»
-    │   └── stg_reviews.sql    # рейтинг 1–5, ознака has_comment
-    └── marts/                 # схема «Зірка» за Кімболом
-        ├── dim_fans.sql
-        ├── dim_venues.sql
-        ├── dim_events.sql     # + назва та місто локації
-        ├── fct_ticket_sales.sql   # total_amount = quantity * unit_price
-        ├── fct_refunds.sql        # + days_to_refund
-        └── fct_reviews.sql
+                 dim_fans
+                    │
+  dim_venues ── dim_events ── fct_ticket_sales
+                    │          fct_refunds
+                    │          fct_reviews
 ```
 
-**Схема «Зірка»:** у центрі — факти `fct_ticket_sales`, `fct_refunds`, `fct_reviews`;
-навколо — виміри `dim_fans`, `dim_events`, `dim_venues`.
+| Вітрина | Тип | Опис |
+|---------|-----|------|
+| `fct_ticket_sales` | Факт | Продажі квитків, `total_amount = quantity * unit_price` |
+| `fct_refunds` | Факт | Повернення, `days_to_refund` |
+| `fct_reviews` | Факт | Відгуки, рейтинг 1–5 |
+| `dim_fans` | Вимір | Фанати без дублікатів, порожні email → `unknown@example.com` |
+| `dim_events` | Вимір | Події + назва і місто локації, ціна ≥ 0 |
+| `dim_venues` | Вимір | Локації / стадіони |
 
-Запуск трансформацій:
+## Якість даних (dbt tests)
+
+28 тестів: `unique` і `not_null` для всіх ключів, `relationships` (факти → виміри), `accepted_values`
+(статус продажу, рейтинг 1–5). У DAG Airflow тести — окремий крок `dbt_test_quality_gate` після трансформацій.
+
+## Результати проєкту
+
+**Динаміка продажів квитків (Metabase, Line chart)**
+
+![Динаміка продажів квитків](images/metabase_sales_trend.png)
+
+**Топ-5 фанатів за кількістю покупок (Metabase, Bar chart, JOIN `fct_ticket_sales` + `dim_fans`)**
+
+![Топ-5 фанатів](images/metabase_top5_fans.png)
+
+**Data Lineage (dbt docs): sources → staging → marts**
+
+![Data Lineage](images/dbt_lineage.png)
+
+**Успішний запуск конвеєра в Airflow (Graph)**
+
+![Airflow DAG](images/airflow_dag_graph.png)
+
+## Структура репозиторію
+
+```
+.
+├── data_generator.py          # E: генерація 6 таблиць → data_lake/*.parquet
+├── load_to_dwh.py             # L: data_lake → PostgreSQL, схема raw (ідемпотентний Full Load)
+├── docker-compose.yml         # PostgreSQL 15 (DWH) + Metabase (BI)
+├── requirements.txt
+├── ticketing_dbt/             # T: dbt-проєкт
+│   ├── dbt_project.yml
+│   ├── profiles.example.yml   # шаблон підключення (profiles.yml — у .gitignore)
+│   └── models/
+│       ├── staging/           # src_ticketing.yml, stg_*.sql, schema.yml (тести)
+│       └── marts/             # dim_*.sql, fct_*.sql, schema.yml (документація + тести)
+├── airflow/dags/
+│   ├── ticketing_pipeline.py  # DAG ticketing_elt_pipeline
+│   └── scripts/               # копії data_generator.py та load_to_dwh.py для DAG
+├── sql/                       # перевірочні запити та SQL-версії графіків Metabase
+└── images/                    # скріншоти для README
+```
+
+## Як запустити
+
+Потрібні: Python 3.9+, Docker Desktop, Git; для Airflow на Windows — WSL2.
 
 ```bash
+# 1. Клонувати репозиторій
+git clone https://github.com/rozunukartem-boop/modern-data-stack-ticketing/tree/main
+cd modern-data-stack-ticketing
+
+# 2. Віртуальне середовище
+python -m venv venv
+venv\Scripts\activate              # Windows (macOS / Linux: source venv/bin/activate)
+pip install -r requirements.txt
+
+# 3. Інфраструктура: DWH + Metabase
+docker compose up -d
+
+# 4. Extract & Load
+python data_generator.py
+python load_to_dwh.py
+
+# 5. Transform + тести
 cd ticketing_dbt
-copy profiles.example.yml profiles.yml     # Windows (macOS/Linux: cp)
-dbt debug --profiles-dir .
-dbt run   --profiles-dir .
+copy profiles.example.yml profiles.yml   # macOS / Linux: cp
+dbt run  --profiles-dir .
+dbt test --profiles-dir .
+
+# 6. Документація та Data Lineage
+dbt docs generate --profiles-dir .
+dbt docs serve --profiles-dir . --port 8081
 ```
 
-## Оркестрація: Apache Airflow (ЛР №3)
-
-DAG `ticketing_elt_pipeline` (`airflow/dags/ticketing_pipeline.py`) запускається щодня (`@daily`):
-
-```
-extract_and_load_raw_data  >>  dbt_run_transformations  >>  dbt_test_quality_gate
-   (PythonOperator)              (BashOperator)                (BashOperator)
-   генерація → Data Lake → raw   dbt run: staging + marts       dbt test: 14 тестів якості
-```
-
-**Data Quality Gate.** `ticketing_dbt/models/staging/schema.yml` містить тести:
-`unique` / `not_null` для ключів (`stg_fans.fan_id`, `stg_ticket_sales.sale_id`, …),
-`relationships` (продажі → фанати, події → локації), `accepted_values` (статус продажу, рейтинг 1–5).
-Якщо якийсь тест падає, задача стає червоною (Failed) — «погані» дані не проходять далі непоміченими.
-
-![Успішний запуск DAG (Graph)](images/airflow_dag_graph.png)
-
-Запуск (Airflow працює в Linux, тому на Windows — через WSL2):
+**Airflow** (у WSL2 / Linux, в окремому середовищі):
 
 ```bash
 source ~/venvs/airflow/bin/activate
@@ -99,67 +140,15 @@ cd /mnt/c/.../modern-data-stack-ticketing
 export AIRFLOW_HOME=~/airflow
 export AIRFLOW__CORE__DAGS_FOLDER="$PWD/airflow/dags"
 export AIRFLOW__CORE__LOAD_EXAMPLES=False
-airflow standalone          # UI: http://localhost:8080, логін admin, пароль — у виводі терміналу
+airflow standalone      # http://localhost:8080, логін admin, пароль — у виводі терміналу
 ```
 
-## Структура репозиторію
+**Metabase:** http://localhost:3000 → PostgreSQL, Host `dwh_postgres` (ім'я сервісу в Docker-мережі),
+Port `5432`, Database `ticketing_dwh`, User `admin`, Password `adminpassword`.
 
-```
-.
-├── data_generator.py     # E: генерація 6 таблиць → data_lake/*.parquet
-├── load_to_dwh.py        # L: data_lake → PostgreSQL, схема raw (Full Load)
-├── docker-compose.yml    # локальне DWH (PostgreSQL 15)
-├── ticketing_dbt/        # T: dbt-моделі (staging + marts) і тести (schema.yml)
-├── airflow/dags/         # оркестрація: DAG + копії скриптів ЛР №1 у scripts/
-├── images/               # скріншоти для README
-├── sql/check_raw.sql     # перевірочні запити до raw-шару
-├── sql/check_analytics.sql  # перевірочні запити до analytics-шару
-├── requirements.txt      # залежності Python
-└── .gitignore
-```
-
-## Як запустити
-
-Потрібні: Python 3.9+, Docker Desktop, Git.
-
-```bash
-# 1. Клонувати репозиторій
-git clone https://github.com/rozunukartem-boop/modern-data-stack-ticketing
-cd modern-data-stack-ticketing
-
-# 2. Віртуальне середовище та залежності
-python -m venv venv
-venv\Scripts\activate          # Windows
-# source venv/bin/activate     # macOS / Linux
-pip install -r requirements.txt
-
-# 3. Підняти сховище
-docker compose up -d
-
-# 4. Згенерувати дані (Data Lake) та завантажити їх у DWH
-python data_generator.py
-python load_to_dwh.py
-
-# 5. Трансформації dbt
-cd ticketing_dbt
-copy profiles.example.yml profiles.yml
-dbt run --profiles-dir .
-cd ..
-
-# 6. Перевірити результат
-# PowerShell:
-Get-Content sql/check_raw.sql | docker exec -i ticketing_dwh psql -U admin -d ticketing_dwh
-# bash / cmd:
-# docker exec -i ticketing_dwh psql -U admin -d ticketing_dwh < sql/check_raw.sql
-```
-
-Параметри підключення: `localhost:5432`, БД `ticketing_dwh`, користувач `admin`, пароль `adminpassword`
-(лише для локального навчального середовища). Рядок підключення можна перевизначити змінною `DWH_URL`.
-
-Завантаження ідемпотентне (Full Load): нова таблиця створюється, наявна очищується `TRUNCATE`
-і заповнюється заново, тому скрипт можна запускати повторно без дублювання даних
-(і без конфлікту з view dbt, які посилаються на raw-таблиці).
+Облікові дані — лише для локального навчального середовища.
 
 ## Стек
 
-Python · pandas · Faker · SQLAlchemy · psycopg2 · PyArrow (Parquet) · PostgreSQL 15 · Docker Compose · dbt Core · Apache Airflow
+Python · pandas · Faker · SQLAlchemy · PyArrow (Parquet) · PostgreSQL 15 · Docker Compose ·
+dbt Core · Apache Airflow · Metabase · Git / GitHub

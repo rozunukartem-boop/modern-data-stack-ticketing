@@ -1,4 +1,6 @@
-# Локальне аналітичне сховище (DWH) для проєкту "Квитковий оператор"
+# Інфраструктура проєкту "Квитковий оператор":
+#   dwh_postgres — аналітичне сховище (DWH)
+#   metabase     — BI-інструмент для дашбордів (ЛР №4)
 services:
   dwh_postgres:
     image: postgres:15
@@ -13,5 +15,21 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
 
+  metabase:
+    image: metabase/metabase:latest
+    container_name: ticketing_metabase
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      # Внутрішня база Metabase (користувачі, графіки, дашборди) — у томі,
+      # щоб налаштування не зникали після docker compose down
+      MB_DB_FILE: /metabase-data/metabase.db
+    volumes:
+      - metabase_data:/metabase-data
+    depends_on:
+      - dwh_postgres   # запускати тільки після старту бази даних
+
 volumes:
   pgdata:
+  metabase_data:

@@ -3,11 +3,18 @@ version: 2
 # Джерела — «сирі» таблиці, завантажені в схему raw у ЛР №1
 sources:
   - name: raw_ticketing
+    description: "Сирий шар (raw): дані квиткового оператора, завантажені as is з Data Lake."
     schema: raw
     tables:
       - name: venues
+        description: "Локації та стадіони."
       - name: events
+        description: "Події (концерти, матчі, вистави)."
       - name: fans
+        description: "Користувачі. Містить ~5% дублікатів і ~10% порожніх email."
       - name: ticket_sales
+        description: "Продажі квитків."
       - name: refunds
+        description: "Повернення квитків."
       - name: reviews
+        description: "Відгуки про події (20% без коментаря)."

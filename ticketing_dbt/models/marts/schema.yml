@@ -1,0 +1,89 @@
+version: 2
+
+# Документація та тести вітрин (схема «Зірка»)
+models:
+  - name: fct_ticket_sales
+    description: "Таблиця фактів, що містить історію всіх продажів квитків з прив'язкою до фанатів і подій."
+    columns:
+      - name: sale_id
+        description: "Унікальний ідентифікатор продажу"
+        data_tests:
+          - unique
+          - not_null
+      - name: fan_id
+        description: "Покупець (FK → dim_fans)"
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_fans')
+                field: fan_id
+      - name: event_id
+        description: "Подія (FK → dim_events)"
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_events')
+                field: event_id
+      - name: quantity
+        description: "Кількість квитків у продажу"
+      - name: unit_price
+        description: "Ціна одного квитка з урахуванням типу (Standard, Fan Zone, VIP, Balcony)"
+      - name: total_amount
+        description: "Сума продажу = quantity * unit_price"
+      - name: status
+        description: "Статус: completed / refunded / pending"
+      - name: created_at
+        description: "Дата та час продажу"
+
+  - name: fct_refunds
+    description: "Таблиця фактів повернень квитків."
+    columns:
+      - name: refund_id
+        description: "Унікальний ідентифікатор повернення"
+        data_tests:
+          - unique
+          - not_null
+      - name: days_to_refund
+        description: "Кількість днів від покупки до повернення"
+
+  - name: fct_reviews
+    description: "Таблиця фактів відгуків фанатів про події."
+    columns:
+      - name: review_id
+        description: "Унікальний ідентифікатор відгуку"
+        data_tests:
+          - unique
+          - not_null
+      - name: rating
+        description: "Оцінка від 1 до 5"
+
+  - name: dim_fans
+    description: "Вимір користувачів (фанатів): без дублікатів, порожні email замінено."
+    columns:
+      - name: fan_id
+        description: "Унікальний ідентифікатор фаната"
+        data_tests:
+          - unique
+          - not_null
+      - name: full_name
+        description: "ПІБ"
+
+  - name: dim_events
+    description: "Вимір подій з денормалізованою назвою та містом локації."
+    columns:
+      - name: event_id
+        description: "Унікальний ідентифікатор події"
+        data_tests:
+          - unique
+          - not_null
+      - name: base_price
+        description: "Базова ціна квитка (не менша за 0)"
+
+  - name: dim_venues
+    description: "Вимір локацій / стадіонів."
+    columns:
+      - name: venue_id
+        description: "Унікальний ідентифікатор локації"
+        data_tests:
+          - unique
+          - not_null
