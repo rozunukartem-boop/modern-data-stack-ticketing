@@ -7,6 +7,7 @@
 |----|------|-------------|
 | №1 | Extract & Load | Генерація OLTP-даних (Faker) → Data Lake (Parquet) → схема `raw` у PostgreSQL (Docker) |
 | №2 | Transform (dbt) | Очищення у staging-шарі та схема «Зірка» (вимірів і фактів) у схемі `analytics` |
+| №3 | Orchestration | DAG Apache Airflow: raw → `dbt run` → `dbt test` (Data Quality Gate), щоденний запуск |
 
 ## Архітектура
 
@@ -73,6 +74,34 @@ dbt debug --profiles-dir .
 dbt run   --profiles-dir .
 ```
 
+## Оркестрація: Apache Airflow (ЛР №3)
+
+DAG `ticketing_elt_pipeline` (`airflow/dags/ticketing_pipeline.py`) запускається щодня (`@daily`):
+
+```
+extract_and_load_raw_data  >>  dbt_run_transformations  >>  dbt_test_quality_gate
+   (PythonOperator)              (BashOperator)                (BashOperator)
+   генерація → Data Lake → raw   dbt run: staging + marts       dbt test: 14 тестів якості
+```
+
+**Data Quality Gate.** `ticketing_dbt/models/staging/schema.yml` містить тести:
+`unique` / `not_null` для ключів (`stg_fans.fan_id`, `stg_ticket_sales.sale_id`, …),
+`relationships` (продажі → фанати, події → локації), `accepted_values` (статус продажу, рейтинг 1–5).
+Якщо якийсь тест падає, задача стає червоною (Failed) — «погані» дані не проходять далі непоміченими.
+
+![Успішний запуск DAG (Graph)](images/airflow_dag_graph.png)
+
+Запуск (Airflow працює в Linux, тому на Windows — через WSL2):
+
+```bash
+source ~/venvs/airflow/bin/activate
+cd /mnt/c/.../modern-data-stack-ticketing
+export AIRFLOW_HOME=~/airflow
+export AIRFLOW__CORE__DAGS_FOLDER="$PWD/airflow/dags"
+export AIRFLOW__CORE__LOAD_EXAMPLES=False
+airflow standalone          # UI: http://localhost:8080, логін admin, пароль — у виводі терміналу
+```
+
 ## Структура репозиторію
 
 ```
@@ -80,7 +109,9 @@ dbt run   --profiles-dir .
 ├── data_generator.py     # E: генерація 6 таблиць → data_lake/*.parquet
 ├── load_to_dwh.py        # L: data_lake → PostgreSQL, схема raw (Full Load)
 ├── docker-compose.yml    # локальне DWH (PostgreSQL 15)
-├── ticketing_dbt/        # T: dbt-моделі (staging + marts)
+├── ticketing_dbt/        # T: dbt-моделі (staging + marts) і тести (schema.yml)
+├── airflow/dags/         # оркестрація: DAG + копії скриптів ЛР №1 у scripts/
+├── images/               # скріншоти для README
 ├── sql/check_raw.sql     # перевірочні запити до raw-шару
 ├── sql/check_analytics.sql  # перевірочні запити до analytics-шару
 ├── requirements.txt      # залежності Python
@@ -93,7 +124,7 @@ dbt run   --profiles-dir .
 
 ```bash
 # 1. Клонувати репозиторій
-git https://github.com/rozunukartem-boop/modern-data-stack-ticketing
+git clone https://github.com/rozunukartem-boop/modern-data-stack-ticketing
 cd modern-data-stack-ticketing
 
 # 2. Віртуальне середовище та залежності
@@ -131,4 +162,4 @@ Get-Content sql/check_raw.sql | docker exec -i ticketing_dwh psql -U admin -d ti
 
 ## Стек
 
-Python · pandas · Faker · SQLAlchemy · psycopg2 · PyArrow (Parquet) · PostgreSQL 15 · Docker Compose · dbt Core
+Python · pandas · Faker · SQLAlchemy · psycopg2 · PyArrow (Parquet) · PostgreSQL 15 · Docker Compose · dbt Core · Apache Airflow

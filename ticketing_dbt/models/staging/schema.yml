@@ -1,0 +1,60 @@
+version: 2
+
+# Тести якості даних (Data Quality Gate) для staging-шару
+models:
+  - name: stg_fans
+    description: "Очищені користувачі (фанати) без дублікатів."
+    columns:
+      - name: fan_id
+        description: "Ідентифікатор фаната — має бути унікальним і не NULL"
+        data_tests:
+          - unique
+          - not_null
+      - name: email
+        data_tests:
+          - not_null
+
+  - name: stg_events
+    columns:
+      - name: event_id
+        data_tests:
+          - unique
+          - not_null
+      - name: venue_id
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('stg_venues')
+                field: venue_id
+
+  - name: stg_ticket_sales
+    columns:
+      - name: sale_id
+        data_tests:
+          - unique
+          - not_null
+      - name: fan_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_fans')
+                field: fan_id
+      - name: status
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['completed', 'refunded', 'pending']
+
+  - name: stg_reviews
+    columns:
+      - name: review_id
+        data_tests:
+          - unique
+          - not_null
+      - name: rating
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [1, 2, 3, 4, 5]
+                quote: false

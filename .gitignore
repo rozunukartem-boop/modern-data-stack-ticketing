@@ -22,3 +22,11 @@ ticketing_dbt/dbt_packages/
 ticketing_dbt/logs/
 ticketing_dbt/profiles.yml
 logs/
+
+# Airflow (ЛР №3) — логи, конфіг і база метаданих не потрапляють у Git
+airflow/airflow.cfg
+airflow/airflow.db
+airflow/airflow.db-*
+airflow/logs/
+airflow/webserver_config.py
+airflow/simple_auth_manager_passwords.json.generated
